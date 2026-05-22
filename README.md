@@ -1,7 +1,7 @@
 # xarray Objects for VS Code
 
-[![VS Code Marketplace Version](https://vsmarketplacebadges.dev/version-short/khan.erlab.svg)](https://marketplace.visualstudio.com/items?itemName=khan.erlab)
-[![Open VSX Version](https://img.shields.io/open-vsx/v/khan/erlab)](https://open-vsx.org/extension/khan/erlab)
+[![VS Code Marketplace Version](https://vsmarketplacebadges.dev/version-short/khan.erlab.png)](https://marketplace.visualstudio.com/items?itemName=khan.erlab)
+[![Open VSX Version](https://img.shields.io/open-vsx/v/khan/erlab.png)](https://open-vsx.org/extension/khan/erlab)
 
 Inspect xarray objects directly from Python notebooks in VS Code. The extension finds
 `DataArray`, `Dataset`, and `DataTree` variables in Jupyter and marimo notebooks, adds

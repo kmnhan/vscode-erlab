@@ -36,7 +36,7 @@ jobs:
       - uses: actions/setup-node@v6
 
       - name: Install dependencies
-        run: npm i
+        run: npm ci
 
       - name: Setup package path
         id: setup
@@ -44,7 +44,7 @@ jobs:
 
       - name: Package
         run: |
-          npx vsce package --out ${{ steps.setup.outputs.packageName }}
+          npm exec -- vsce package --out ${{ steps.setup.outputs.packageName }}
 
       - uses: actions/upload-artifact@v7
         with:
@@ -59,11 +59,14 @@ jobs:
     if: github.event.inputs.publishMS == 'true' || github.event_name == 'push'
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+      - name: Install dependencies
+        run: npm ci
       - uses: actions/download-artifact@v8
         with:
           name: ${{ needs.package.outputs.packageName }}
       - name: Publish to VS marketplace
-        run: npx vsce publish --packagePath ./${{ needs.package.outputs.packageName }} -p ${{ secrets.VSCE_PAT }}
+        run: npm exec -- vsce publish --packagePath ./${{ needs.package.outputs.packageName }} -p ${{ secrets.VSCE_PAT }}
 
   publishOVSX:
     name: Publish to Open VSX
@@ -89,7 +92,7 @@ jobs:
         id: app-token
         name: Create GitHub App token
         with:
-          app-id: ${{ vars.APP_ID }}
+          client-id: ${{ vars.APP_ID }}
           private-key: ${{ secrets.PRIVATE_KEY }}
 
       - uses: actions/download-artifact@v8
