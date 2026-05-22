@@ -2,7 +2,7 @@
 
 All notable changes to the extension will be documented in this file.
 
-## [Unreleased]
+## [v0.7.0] - 2026-05-22
 
 - Avoid xarray object refresh retries before a notebook kernel is usable, reducing
   startup churn around Jupyter kernel initialization.
