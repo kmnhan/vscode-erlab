@@ -8,6 +8,7 @@ import {
 	buildMarimoItoolInvocation,
 	buildMarimoToolInvocation,
 	buildMarimoWatchInvocation,
+	buildWatchRestoreInvocation,
 } from '../../commands/magicInvocation';
 
 suite('Magic Invocation', () => {
@@ -54,6 +55,11 @@ suite('Magic Invocation', () => {
 			assert.ok(code.includes('-m mydata'));
 		});
 
+		test('generates itool code with manager target', () => {
+			const code = buildItoolInvocation('mydata', true, 1);
+			assert.ok(code.includes('-m 1 mydata'));
+		});
+
 		test('includes cleanup for manager import', () => {
 			const code = buildItoolInvocation('data', true);
 			assert.ok(code.includes('del __erlab_tmp__manager'));
@@ -75,6 +81,11 @@ suite('Magic Invocation', () => {
 			assert.ok(code.includes('__erlab_tmp__interactive.itool('));
 			assert.ok(code.includes('manager=True'));
 		});
+
+		test('generates direct itool code with manager target', () => {
+			const code = buildMarimoItoolInvocation('mydata', true, 1);
+			assert.ok(code.includes('manager=1'));
+		});
 	});
 
 	suite('buildMarimoWatchInvocation', () => {
@@ -87,10 +98,30 @@ suite('Magic Invocation', () => {
 			assert.ok(!code.includes('watch_data('));
 		});
 
+		test('generates watch code with manager target', () => {
+			const code = buildMarimoWatchInvocation('mydata', { unwatch: false, managerTarget: 1 });
+			assert.ok(code.includes('manager.watch(__erlab_tmp__varname, target=1)'));
+		});
+
 		test('generates unwatch code', () => {
 			const code = buildMarimoWatchInvocation('mydata', { unwatch: true });
 			assert.ok(code.includes('manager.watch(__erlab_tmp__varname, stop=True, remove=False)'));
 			assert.ok(!code.includes('unwatch_data('));
+		});
+	});
+
+	suite('buildWatchRestoreInvocation', () => {
+		test('generates restore code using manager.watch API', () => {
+			const code = buildWatchRestoreInvocation();
+			assert.ok(code.includes('erlab.interactive.imagetool.manager'));
+			assert.ok(code.includes('"restore" not in inspect.signature(__erlab_tmp__watch).parameters'));
+			assert.ok(code.includes('watch restore requires erlab 3.22.0 or later. Please upgrade erlab.'));
+			assert.ok(code.includes('__erlab_tmp__watch(restore=True)'));
+		});
+
+		test('generates restore code with manager target', () => {
+			const code = buildWatchRestoreInvocation(1);
+			assert.ok(code.includes('__erlab_tmp__watch(restore=True, target=1)'));
 		});
 	});
 });

@@ -134,6 +134,7 @@ suite('Extension Integration Tests', () => {
 		// Magic commands
 		assert.ok(commands.includes('erlab.watch'), 'Expected erlab.watch command');
 		assert.ok(commands.includes('erlab.unwatch'), 'Expected erlab.unwatch command');
+		assert.ok(commands.includes('erlab.restoreWatches'), 'Expected erlab.restoreWatches command');
 		assert.ok(commands.includes('erlab.itool'), 'Expected erlab.itool command');
 
 		// xarray panel commands
@@ -147,6 +148,42 @@ suite('Extension Integration Tests', () => {
 		assert.ok(commands.includes('erlab.xarray.unwatch'), 'Expected erlab.xarray.unwatch command');
 		assert.ok(commands.includes('erlab.xarray.openInImageTool'), 'Expected erlab.xarray.openInImageTool command');
 		assert.ok(commands.includes('erlab.xarray.goToDefinition'), 'Expected erlab.xarray.goToDefinition command');
+	});
+
+	test('Contributes reconnect command to the xarray panel title', async () => {
+		const extension = await activateExtension();
+		const contributes = extension.packageJSON.contributes as {
+			commands: Array<{ command: string; title?: string; icon?: string }>;
+			menus: {
+				commandPalette?: Array<{ command: string; when?: string }>;
+				'editor/context'?: Array<{ command: string; when?: string }>;
+				'view/title'?: Array<{ command: string; when?: string; group?: string }>;
+			};
+		};
+
+		const command = contributes.commands.find((entry) => entry.command === 'erlab.restoreWatches');
+		assert.strictEqual(command?.title, 'erlab: Reconnect Watched Variables');
+		assert.strictEqual(command?.icon, '$(sync)');
+		assert.ok(
+			!contributes.menus.commandPalette?.some(
+				(entry) => entry.command === 'erlab.restoreWatches' && entry.when === 'false'
+			),
+			'Expected reconnect command to remain visible in the command palette'
+		);
+		assert.ok(
+			contributes.menus['editor/context']?.some((entry) =>
+				entry.command === 'erlab.restoreWatches' && entry.when?.includes('erlab.hasErlab')
+			),
+			'Expected reconnect command in notebook editor context menu'
+		);
+		assert.ok(
+			contributes.menus['view/title']?.some((entry) =>
+				entry.command === 'erlab.restoreWatches'
+				&& entry.when === 'view == erlabXarrayObjects && erlab.hasErlab'
+				&& entry.group === 'navigation@3'
+			),
+			'Expected reconnect command in xarray Objects panel title'
+		);
 	});
 
 	test('Hover provider is notebook-only (does not show in .py files)', async () => {
@@ -185,13 +222,26 @@ suite('Extension Integration Tests', () => {
 		});
 		await vscode.window.showTextDocument(document);
 
-		// Commands should not throw when run outside notebooks
-		// They should show an info message instead
+		const originalShowInformationMessage = vscode.window.showInformationMessage.bind(vscode.window);
+		const windowApi = vscode.window as unknown as {
+			showInformationMessage: typeof vscode.window.showInformationMessage;
+		};
+		const infoMessages: string[] = [];
+		windowApi.showInformationMessage = (async (message: string, ...items: unknown[]) => {
+			infoMessages.push(message);
+			return (originalShowInformationMessage as (...args: unknown[]) => unknown)(message, ...items);
+		}) as typeof vscode.window.showInformationMessage;
+
 		try {
 			await vscode.commands.executeCommand('erlab.watch', { variableName: 'x' });
-		} catch {
-			// Some implementations may throw, which is also acceptable
+			await vscode.commands.executeCommand('erlab.restoreWatches');
+		} finally {
+			windowApi.showInformationMessage = originalShowInformationMessage;
 		}
+		assert.ok(
+			infoMessages.includes('erlab: open a Python notebook to reconnect watched variables.'),
+			'Expected reconnect command to show an outside-notebook info message'
+		);
 	});
 
 	test('Context keys are set correctly for non-DataArray', async () => {
@@ -1179,23 +1229,34 @@ suite('E2E Tests (Python/Jupyter)', function () {
 	let useProvidedVenv = false;
 	let itoolManagerProcess: ChildProcess | undefined;
 	let managerCapabilities:
-		| { hasWatch: boolean; hasWatchedVariables: boolean }
+		| { hasWatch: boolean; hasWatchedVariables: boolean; hasWatchRestore: boolean }
 		| undefined;
 
-	async function getManagerCapabilities(): Promise<{ hasWatch: boolean; hasWatchedVariables: boolean }> {
+	async function getManagerCapabilities(): Promise<{
+		hasWatch: boolean;
+		hasWatchedVariables: boolean;
+		hasWatchRestore: boolean;
+	}> {
 		if (managerCapabilities) {
 			return managerCapabilities;
 		}
 		const code = [
 			'import json',
+			'import inspect',
 			'import erlab.interactive.imagetool.manager as manager',
+			'watch = getattr(manager, "watch", None)',
 			'print(json.dumps({',
-			'    "hasWatch": callable(getattr(manager, "watch", None)),',
+			'    "hasWatch": callable(watch),',
 			'    "hasWatchedVariables": callable(getattr(manager, "watched_variables", None)),',
+			'    "hasWatchRestore": callable(watch) and "restore" in inspect.signature(watch).parameters,',
 			'}))',
 		].join('\n');
 		const { stdout } = await execFileAsync(venvPython, ['-c', code]);
-		managerCapabilities = JSON.parse(stdout.trim()) as { hasWatch: boolean; hasWatchedVariables: boolean };
+		managerCapabilities = JSON.parse(stdout.trim()) as {
+			hasWatch: boolean;
+			hasWatchedVariables: boolean;
+			hasWatchRestore: boolean;
+		};
 		return managerCapabilities;
 	}
 
@@ -1433,6 +1494,31 @@ suite('E2E Tests (Python/Jupyter)', function () {
 		assert.ok(secondA, 'Expected a in second query results');
 		assert.ok(secondB, 'Expected b in second query results');
 		assert.strictEqual(secondA?.watched, false, 'Expected a to be unwatched after unwatch');
+	});
+
+	test('Watch restore API is accepted', async function () {
+		this.timeout(60_000);
+
+		const capabilities = await getManagerCapabilities();
+		if (!capabilities.hasWatchRestore) {
+			this.skip();
+		}
+
+		const code = [
+			'import numpy as np',
+			'import xarray as xr',
+			'import IPython',
+			'from IPython.terminal.interactiveshell import TerminalInteractiveShell',
+			'import erlab.interactive.imagetool.manager as manager',
+			'ip = TerminalInteractiveShell.instance()',
+			'ip.user_ns["a"] = xr.DataArray(np.random.rand(2, 2), dims=["x", "y"], name="a")',
+			'result = manager.watch(restore=True, shell=ip)',
+			'assert isinstance(result, tuple)',
+			'print("OK")',
+		].join('\n');
+
+		const { stdout } = await execFileAsync(venvPython, ['-c', code]);
+		assert.ok(stdout.includes('OK'), 'Expected restore API call to complete');
 	});
 
 	test('xarray query still lists DataArrays when watch APIs are unavailable', async function () {

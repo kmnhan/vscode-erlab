@@ -29,6 +29,7 @@ additional interactive tools appear for `DataArray` variables:
 
 - Open the DataArray in an [ImageTool](https://erlabpy.readthedocs.io/en/stable/user-guide/interactive/imagetool.html).
 - Watch/unwatch the DataArray to sync it with the [ImageTool Manager](https://erlabpy.readthedocs.io/en/stable/user-guide/interactive/manager.html).
+- Reconnect saved watched ImageTool Manager rows to matching notebook variables.
 - Access additional tools (ktool, dtool, restool, meshtool, ftool, goldtool) via the
   "More..." button.
 
@@ -52,6 +53,8 @@ appear when the kernel has the `erlab` package installed:
 
 - `erlab.watch` - Watch a DataArray (or show it if already watched).
 - `erlab.unwatch` - Stop watching a DataArray.
+- `erlab.restoreWatches` - Reconnect saved watched ImageTool Manager rows whose
+  variables exist in the active notebook.
 - `erlab.itool` - Open the DataArray in the ImageTool.
 - `erlab.ktool` - Open the DataArray in ktool (momentum conversion).
 - `erlab.dtool` - Open the DataArray in dtool (visualizing dispersive features).
@@ -87,7 +90,8 @@ appear when the kernel has the `erlab` package installed:
 - A running Python kernel for the notebook, with `xarray >=2024.10` installed.
 - (Optional) The [`erlab` Python package](https://github.com/kmnhan/erlabpy) for
   integration with its GUI. A Qt backend (PyQt6 or PySide6) is also required to use the
-  GUI. Watch/unwatch integration requires `erlab>=3.20.0`.
+  GUI. Watch/unwatch integration requires `erlab>=3.20.0`; reconnecting saved watched
+  variables requires `erlab>=3.22.0`.
 
 ## Notes
 

@@ -8,6 +8,7 @@ import { isDataArrayEntry } from '../features/xarray/types';
 export type MagicCommandArgs = {
 	variableName?: string;
 	notebookUri?: string;
+	managerTarget?: number;
 };
 
 export type XarrayPanelCommandArgs = {

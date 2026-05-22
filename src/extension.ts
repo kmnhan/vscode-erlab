@@ -44,6 +44,7 @@ import {
 	buildMarimoItoolInvocation,
 	buildMarimoToolInvocation,
 	buildMarimoWatchInvocation,
+	buildWatchRestoreInvocation,
 } from './commands/magicInvocation';
 
 // Features
@@ -133,6 +134,119 @@ function showErlabError(message: string): void {
 		return;
 	}
 	void vscode.window.showErrorMessage(`erlab: ${message}`);
+}
+
+type ManagerSelectionInfo = {
+	managers?: Array<{
+		index: number;
+		pid: number;
+		host: string;
+		port: number;
+		watch_port: number;
+		started: string;
+		is_default?: boolean;
+	}>;
+	default_index?: number | null;
+	resolved_index?: number | null;
+	needs_selection?: boolean;
+	reason?: string;
+};
+
+type ManagerTargetSelection = {
+	target?: number;
+	keepDefault?: boolean;
+};
+
+async function promptForManagerTarget(info: ManagerSelectionInfo): Promise<ManagerTargetSelection | null> {
+	const managers = info.managers ?? [];
+	type ManagerPickItem = vscode.QuickPickItem & {
+		managerIndex?: number;
+		keepDefault?: boolean;
+	};
+	const managerItems: ManagerPickItem[] = managers.map((manager) => ({
+		label: `#${manager.index}`,
+		description: `pid ${manager.pid} ${manager.host}:${manager.port}`,
+		detail: `watch ${manager.watch_port} · started ${manager.started}`,
+		managerIndex: manager.index,
+	}));
+	const keepDefaultItem: ManagerPickItem = {
+		label: 'Keep as default for this kernel session',
+		description: 'Use the selected manager for future ERLab actions in this notebook kernel.',
+		keepDefault: true,
+		alwaysShow: true,
+	};
+
+	return new Promise((resolve) => {
+		const quickPick = vscode.window.createQuickPick<ManagerPickItem>();
+		let settled = false;
+		const finish = (value: ManagerTargetSelection | null) => {
+			if (settled) {
+				return;
+			}
+			settled = true;
+			quickPick.dispose();
+			resolve(value);
+		};
+		quickPick.title = 'Select ImageTool Manager';
+		quickPick.placeholder = 'Choose one manager. Optionally check the default-session toggle.';
+		quickPick.canSelectMany = true;
+		quickPick.items = [
+			...managerItems,
+			{ label: '', kind: vscode.QuickPickItemKind.Separator },
+			keepDefaultItem,
+		];
+		quickPick.onDidAccept(() => {
+			const selectedManagers = quickPick.selectedItems.filter((item) => item.managerIndex !== undefined);
+			if (selectedManagers.length !== 1) {
+				showErlabInfo('select exactly one ImageTool manager.');
+				return;
+			}
+			const target = selectedManagers[0].managerIndex;
+			const keepDefault = quickPick.selectedItems.some((item) => item.keepDefault);
+			finish({ target, keepDefault });
+		});
+		quickPick.onDidHide(() => {
+			finish(null);
+		});
+		quickPick.show();
+	});
+}
+
+async function resolveManagerTarget(notebookUri: vscode.Uri): Promise<ManagerTargetSelection | null> {
+	const code = [
+		'import json as __erlab_tmp__json',
+		'import erlab.interactive.imagetool.manager as __erlab_tmp__manager',
+		'__erlab_tmp__selection = getattr(__erlab_tmp__manager, "manager_selection_info", None)',
+		'if callable(__erlab_tmp__selection):',
+		'    print(__erlab_tmp__json.dumps(__erlab_tmp__selection()))',
+		'else:',
+		'    print(__erlab_tmp__json.dumps({"reason": "unavailable"}))',
+	].join('\n');
+	let info: ManagerSelectionInfo;
+	try {
+		const output = await executeInKernelForOutput(
+			notebookUri,
+			code,
+			buildMagicExecutionOptions('helper', 'manager-selection')
+		);
+		const jsonLine = extractLastJsonLine(output);
+		if (!jsonLine) {
+			return {};
+		}
+		info = JSON.parse(jsonLine) as ManagerSelectionInfo;
+	} catch (error) {
+		logger.debug(`Manager selection helper unavailable: ${error instanceof Error ? error.message : String(error)}`);
+		return {};
+	}
+	const managers = info.managers ?? [];
+	if (managers.length === 0 || info.reason === 'unavailable') {
+		return {};
+	}
+	if (!info.needs_selection) {
+		const target = typeof info.resolved_index === 'number' ? info.resolved_index : undefined;
+		return { target };
+	}
+	return promptForManagerTarget(info);
 }
 
 function buildMagicExecutionOptions(
@@ -313,13 +427,18 @@ export function activate(context: vscode.ExtensionContext) {
 	const registerMagicCommand = (
 		commandId: string,
 		magicName: string,
-		buildArgs: (variableName: string) => string,
-		buildMagicCode?: (variableName: string) => string,
+		buildArgs: (variableName: string, managerTarget?: number) => string,
+		buildMagicCode?: (variableName: string, managerTarget?: number) => string,
 		onDidExecute?: (
 			context: { variableName: string; notebookUri: vscode.Uri; document?: vscode.TextDocument }
 		) => void | Promise<void>,
-		buildMarimoCode?: (variableName: string) => string,
-		executionKind: 'gui' | 'helper' = 'helper'
+		buildMarimoCode?: (variableName: string, managerTarget?: number) => string,
+		executionKind: 'gui' | 'helper' = 'helper',
+		resolveManagerTarget?: (context: {
+			variableName: string;
+			notebookUri: vscode.Uri;
+			isMarimoPath: boolean;
+		}) => Promise<ManagerTargetSelection | null>
 	): vscode.Disposable => vscode.commands.registerCommand(commandId, async (args?: MagicCommandArgs) => {
 		try {
 			if (isShuttingDown) {
@@ -353,26 +472,41 @@ export function activate(context: vscode.ExtensionContext) {
 				showErlabInfo('erlab is not available in this kernel.');
 				return;
 			}
-				const notebook = vscode.workspace.notebookDocuments.find((doc) => doc.uri.toString() === notebookUri.toString());
-				const isMarimoNotebook = notebook?.notebookType === 'marimo-notebook';
-				const isMarimoPath = Boolean(isMarimoNotebook && buildMarimoCode);
-				const code = isMarimoPath
-					? buildMarimoCode!(variableName)
-					: buildMagicCode
-						? buildMagicCode(variableName)
-						: buildMagicInvocation(magicName, buildArgs(variableName));
-				const operation = `${isMarimoPath ? 'tool' : 'magic'}:${magicName}`;
-				const output = await executeInKernel(notebookUri, code, buildMagicExecutionOptions(executionKind, operation));
-				if (isShuttingDown) {
-					return;
-				}
-				showMagicOutput(output);
-				if (onDidExecute && !isShuttingDown) {
-					await onDidExecute({ variableName, notebookUri, document: editor?.document });
-				}
-			} catch (error) {
-				const message = error instanceof Error ? error.message : String(error);
-				showErlabError(message);
+			const notebook = vscode.workspace.notebookDocuments.find((doc) => doc.uri.toString() === notebookUri.toString());
+			const isMarimoNotebook = notebook?.notebookType === 'marimo-notebook';
+			const isMarimoPath = Boolean(isMarimoNotebook && buildMarimoCode);
+			const explicitManagerTarget = typeof args?.managerTarget === 'number' ? args.managerTarget : undefined;
+			const managerSelection = explicitManagerTarget === undefined && resolveManagerTarget
+				? await resolveManagerTarget({ variableName, notebookUri, isMarimoPath })
+				: { target: explicitManagerTarget };
+			if (managerSelection === null) {
+				return;
+			}
+			const managerTarget = managerSelection?.target;
+			let code = isMarimoPath
+				? buildMarimoCode!(variableName, managerTarget)
+				: buildMagicCode
+					? buildMagicCode(variableName, managerTarget)
+					: buildMagicInvocation(magicName, buildArgs(variableName, managerTarget));
+			if (managerSelection?.keepDefault && managerTarget !== undefined) {
+				code = [
+					'import erlab.interactive.imagetool.manager as __erlab_tmp__manager',
+					`__erlab_tmp__manager.set_default_manager(${managerTarget})`,
+					code,
+				].join('\n');
+			}
+			const operation = `${isMarimoPath ? 'tool' : 'magic'}:${magicName}`;
+			const output = await executeInKernel(notebookUri, code, buildMagicExecutionOptions(executionKind, operation));
+			if (isShuttingDown) {
+				return;
+			}
+			showMagicOutput(output);
+			if (onDidExecute && !isShuttingDown) {
+				await onDidExecute({ variableName, notebookUri, document: editor?.document });
+			}
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			showErlabError(message);
 			}
 		});
 
@@ -557,29 +691,98 @@ export function activate(context: vscode.ExtensionContext) {
 	const watchDisposable = registerMagicCommand(
 		'erlab.watch',
 		'watch',
-		(variableName) => variableName,
-		(variableName) => buildMarimoWatchInvocation(variableName, { unwatch: false }),
+		(variableName, managerTarget) => managerTarget === undefined ? variableName : `-m ${managerTarget} ${variableName}`,
+		(variableName, managerTarget) => buildMagicInvocation(
+			'watch',
+			managerTarget === undefined ? variableName : `-m ${managerTarget} ${variableName}`
+		),
 		async ({ notebookUri }) => {
 			await requestXarrayRefresh({ refreshCache: true, notebookUri });
 		},
-		undefined,
-		'helper'
+		(variableName, managerTarget) => buildMarimoWatchInvocation(variableName, { unwatch: false, managerTarget }),
+		'helper',
+		({ notebookUri }) => resolveManagerTarget(notebookUri)
 	);
 
 	const itoolDisposable = registerMagicCommand(
 		'erlab.itool',
 		'itool',
 		(variableName) => variableName,
-		(variableName) => {
+		(variableName, managerTarget) => {
 			const useManager = vscode.workspace.getConfiguration('erlab').get<boolean>('itool.useManager', true);
-			return buildItoolInvocation(variableName, useManager);
+			return buildItoolInvocation(variableName, useManager, managerTarget);
 		},
 		({ notebookUri }) => requestXarrayRefresh({ notebookUri }),
-		(variableName) => {
+		(variableName, managerTarget) => {
 			const useManager = vscode.workspace.getConfiguration('erlab').get<boolean>('itool.useManager', true);
-			return buildMarimoItoolInvocation(variableName, useManager);
+			return buildMarimoItoolInvocation(variableName, useManager, managerTarget);
 		},
-		'gui'
+		'gui',
+		({ notebookUri }) => {
+			const useManager = vscode.workspace.getConfiguration('erlab').get<boolean>('itool.useManager', true);
+			return useManager ? resolveManagerTarget(notebookUri) : Promise.resolve({});
+		}
+	);
+
+	const restoreWatchesDisposable = vscode.commands.registerCommand(
+		'erlab.restoreWatches',
+		async (args?: MagicCommandArgs) => {
+			try {
+				if (isShuttingDown) {
+					return;
+				}
+				const activeEditor = vscode.window.activeTextEditor;
+				const activeEditorNotebookUri = activeEditor && isSupportedNotebookCellDocument(activeEditor.document)
+					? getNotebookUriForDocument(activeEditor.document)
+					: undefined;
+				const explicitNotebookUri = args?.notebookUri ? resolveNotebookUri(args.notebookUri) : undefined;
+				const notebookUri = explicitNotebookUri ?? activeEditorNotebookUri ?? getActiveNotebookUri();
+				if (!notebookUri) {
+					showErlabInfo('open a Python notebook to reconnect watched variables.');
+					return;
+				}
+
+				if (activeEditor) {
+					await vscode.commands.executeCommand('editor.action.hideHover');
+				}
+				await updateErlabContextForNotebook(notebookUri);
+				const cachedAvailability = getCachedErlabAvailability(notebookUri);
+				if (cachedAvailability === false) {
+					showErlabInfo('erlab is not available in this kernel.');
+					return;
+				}
+
+				const explicitManagerTarget = typeof args?.managerTarget === 'number' ? args.managerTarget : undefined;
+				const managerSelection = explicitManagerTarget === undefined
+					? await resolveManagerTarget(notebookUri)
+					: { target: explicitManagerTarget };
+				if (managerSelection === null) {
+					return;
+				}
+				const managerTarget = managerSelection?.target;
+				let code = buildWatchRestoreInvocation(managerTarget);
+				if (managerSelection?.keepDefault && managerTarget !== undefined) {
+					code = [
+						'import erlab.interactive.imagetool.manager as __erlab_tmp__manager',
+						`__erlab_tmp__manager.set_default_manager(${managerTarget})`,
+						code,
+					].join('\n');
+				}
+				const output = await executeInKernel(
+					notebookUri,
+					code,
+					buildMagicExecutionOptions('helper', 'watch:restore')
+				);
+				if (isShuttingDown) {
+					return;
+				}
+				showMagicOutput(output);
+				await requestXarrayRefresh({ refreshCache: true, notebookUri });
+			} catch (error) {
+				const message = error instanceof Error ? error.message : String(error);
+				showErlabError(message);
+			}
+		}
 	);
 
 	const unwatchDisposable = registerMagicCommand(
@@ -1297,6 +1500,7 @@ export function activate(context: vscode.ExtensionContext) {
 	context.subscriptions.push(
 		watchDisposable,
 		itoolDisposable,
+		restoreWatchesDisposable,
 		unwatchDisposable,
 		ktoolDisposable,
 		dtoolDisposable,

@@ -2,6 +2,13 @@
 
 All notable changes to the extension will be documented in this file.
 
+## [Unreleased]
+
+- Add `erlab.restoreWatches` to reconnect saved ImageTool Manager watched rows from
+  the command palette, notebook context menu, and xarray Objects panel.
+- Add ImageTool Manager target selection for watch, restore, and ImageTool actions,
+  including a manager Quick Pick when multiple manager targets are available.
+
 ## [v0.6.0] - 2026-04-27
 
 - Add `erlab.kernel.commandTimeoutMs` to configure ERLab kernel command timeouts, with

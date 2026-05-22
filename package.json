@@ -46,6 +46,12 @@
         "when": "(resourceExtname == .ipynb || notebookType == 'marimo-notebook') && (editorLangId == python || editorLangId == mo-python) && erlab.isDataArray && erlab.isDataArrayWatched && erlab.hasErlab"
       },
       {
+        "command": "erlab.restoreWatches",
+        "title": "erlab: Reconnect Watched Variables",
+        "icon": "$(sync)",
+        "when": "(resourceExtname == .ipynb || notebookType == 'marimo-notebook') && (editorLangId == python || editorLangId == mo-python) && erlab.hasErlab"
+      },
+      {
         "command": "erlab.ktool",
         "title": "erlab: Open in ktool",
         "when": "(resourceExtname == .ipynb || notebookType == 'marimo-notebook') && (editorLangId == python || editorLangId == mo-python) && erlab.isDataArray && erlab.hasErlab"
@@ -243,6 +249,11 @@
           "command": "erlab.itool",
           "when": "(resourceExtname == .ipynb || notebookType == 'marimo-notebook') && (editorLangId == python || editorLangId == mo-python) && erlab.isDataArray && erlab.hasErlab",
           "group": "navigation"
+        },
+        {
+          "command": "erlab.restoreWatches",
+          "when": "(resourceExtname == .ipynb || notebookType == 'marimo-notebook') && (editorLangId == python || editorLangId == mo-python) && erlab.hasErlab",
+          "group": "navigation"
         }
       ],
       "view/title": [
@@ -255,6 +266,11 @@
           "command": "erlab.xarray.filterTypes",
           "when": "view == erlabXarrayObjects",
           "group": "navigation@2"
+        },
+        {
+          "command": "erlab.restoreWatches",
+          "when": "view == erlabXarrayObjects && erlab.hasErlab",
+          "group": "navigation@3"
         }
       ],
       "view/item/context": [
