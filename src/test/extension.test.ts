@@ -915,7 +915,7 @@ suite('Notebook Integration Tests', function () {
 		provider.dispose();
 	});
 
-	test('Tree view respects passive refresh backoff after a failed refresh', async function () {
+	test('Tree view does not retry while the notebook has no active kernel', async function () {
 		await activateExtension();
 
 		try {
@@ -931,7 +931,7 @@ suite('Notebook Integration Tests', function () {
 		assert.strictEqual(
 			shouldAutoRefreshXarrayList(notebookUri),
 			false,
-			'Expected failed refresh to start the passive retry backoff'
+			'Expected kernel-unavailable refreshes to stay idle until a later notebook event'
 		);
 
 		const provider = new XarrayPanelProvider(new PinnedXarrayStore(new MemoryMemento()));
@@ -941,12 +941,12 @@ suite('Notebook Integration Tests', function () {
 		assert.strictEqual(
 			getPendingRefresh(notebookUri),
 			undefined,
-			'Expected the tree view to avoid starting another refresh during the backoff window'
+			'Expected the tree view to avoid starting another refresh after a kernel-unavailable refresh'
 		);
 
 		const items = await childrenPromise;
-		assert.strictEqual(items.length, 1, 'Expected a single backoff message item');
-		assert.strictEqual(items[0].label, 'Waiting to retry xarray refresh after a recent failure.');
+		assert.strictEqual(items.length, 1, 'Expected a single empty-state item');
+		assert.strictEqual(items[0].label, 'No xarray objects found in the active notebook.');
 
 		__clearXarrayCacheForTests(notebookUri);
 		provider.dispose();
@@ -1132,22 +1132,23 @@ suite('Notebook Integration Tests', function () {
 			assert.notStrictEqual(result, 'timeout', 'Expected the pending refresh promise to settle during shutdown');
 		});
 
-		test('xarray passive auto-refresh retries after the backoff expires', async function () {
+		test('xarray passive auto-refresh stays idle when a kernel is unavailable', async function () {
 			await activateExtension();
 
 			const notebookUri = vscode.Uri.file(
 				path.join(tempDir ?? os.tmpdir(), `passive-refresh-${Date.now()}.ipynb`)
 			);
-			const refresh = await refreshXarrayCache(notebookUri);
-			assert.ok(refresh.error, 'Expected refresh against a notebook without a kernel to fail');
-			assert.strictEqual(
-				shouldAutoRefreshXarrayList(notebookUri),
-				false,
-				'Expected passive auto-refresh to back off immediately after a failure'
-			);
-
-			await waitFor(() => shouldAutoRefreshXarrayList(notebookUri), 4000);
-			__clearXarrayCacheForTests(notebookUri);
+			try {
+				const refresh = await refreshXarrayCache(notebookUri);
+				assert.ok(refresh.error, 'Expected refresh against a notebook without a kernel to fail');
+				assert.strictEqual(
+					shouldAutoRefreshXarrayList(notebookUri),
+					false,
+					'Expected kernel-unavailable refreshes to remain idle until a later notebook event'
+				);
+			} finally {
+				__clearXarrayCacheForTests(notebookUri);
+			}
 		});
 
 		test('Go to definition opens notebook-cell targets', async function () {

@@ -678,10 +678,9 @@ export function activate(context: vscode.ExtensionContext) {
 		shutdownKernelClient();
 	};
 
-	// Populate cache on initial activation if there's an active notebook
+	// Initialize availability context without probing xarray before the user starts a kernel.
 	const activeNotebook = getActiveNotebookUri();
 	if (activeNotebook) {
-		void refreshXarrayCache(activeNotebook);
 		void updateErlabContextForNotebook(activeNotebook);
 	}
 
@@ -1049,9 +1048,9 @@ export function activate(context: vscode.ExtensionContext) {
 		if (isShuttingDown) {
 			return;
 		}
-		// Refresh cache when switching notebooks (debounced)
 		if (editor) {
-			await requestXarrayRefresh({ refreshCache: true, notebookUri: editor.notebook.uri });
+			await updateErlabContextForNotebook(editor.notebook.uri);
+			void requestXarrayRefresh({ notebookUri: editor.notebook.uri });
 			return;
 		}
 		await updateErlabContextForNotebook(undefined);

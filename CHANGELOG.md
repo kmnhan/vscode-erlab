@@ -4,6 +4,8 @@ All notable changes to the extension will be documented in this file.
 
 ## [Unreleased]
 
+- Avoid xarray object refresh retries before a notebook kernel is usable, reducing
+  startup churn around Jupyter kernel initialization.
 - Add `erlab.restoreWatches` to reconnect saved ImageTool Manager watched rows from
   the command palette, notebook context menu, and xarray Objects panel.
 - Add ImageTool Manager target selection for watch, restore, and ImageTool actions,

@@ -103,6 +103,20 @@ function notePassiveListRefreshFailure(cacheKey: string): void {
 	});
 }
 
+function clearListAfterUnavailableKernel(cacheKey: string): void {
+	xarrayCache.delete(cacheKey);
+	xarrayCacheMeta.delete(cacheKey);
+	setListCacheState(cacheKey, {
+		updatedAt: Date.now(),
+		stale: false,
+		nextAutoRefreshAt: 0,
+	});
+}
+
+function isKernelUnavailableError(message: string): boolean {
+	return /No active kernel for this notebook|Kernel connection not available/i.test(message);
+}
+
 /**
  * Parse the response from the kernel into XarrayEntry objects.
  */
@@ -220,12 +234,16 @@ async function doRefreshXarrayCache(
 		logger.debug(`xarray cache updated: found ${entries.length} objects`);
 		return { entries };
 	} catch (err) {
-		xarrayCache.delete(cacheKey);
-		xarrayCacheMeta.delete(cacheKey);
-		notePassiveListRefreshFailure(cacheKey);
 		const message = err instanceof Error && err.message
 			? err.message
 			: 'Failed to query the kernel. Ensure the Jupyter kernel is running.';
+		if (isKernelUnavailableError(message)) {
+			clearListAfterUnavailableKernel(cacheKey);
+		} else {
+			xarrayCache.delete(cacheKey);
+			xarrayCacheMeta.delete(cacheKey);
+			notePassiveListRefreshFailure(cacheKey);
+		}
 		logger.error(`xarray cache refresh error: ${err instanceof Error ? err.message : String(err)}`);
 		return { entries: [], error: message };
 	} finally {
